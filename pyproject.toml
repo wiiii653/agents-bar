@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "agents-bar"
 version = "0.1.0"
-description = "A local discussion table for Codex, Claude Code, and OpenCode"
+description = "A local discussion table for coding agents"
 requires-python = ">=3.10"
 
 [project.scripts]

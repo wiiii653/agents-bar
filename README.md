@@ -1,10 +1,10 @@
 # Agents’ Bar
 
-Open a table for Codex, Claude Code, and OpenCode. Ask a question, read their opening proposals, add a constraint of your own, then let the agents respond to each other. When you call last orders, one agent writes a recommendation that cites the discussion.
+Open a table for Codex, Claude Code, OpenCode, Grok Build, and Gemini CLI. Ask a question, read their opening proposals, add a constraint of your own, then let the agents respond to each other. When you call last orders, one agent writes a recommendation that cites the discussion.
 
 ## Run a table
 
-Use Python 3.10+ on Linux or macOS and have the clients you want to invite on `PATH` with working provider access. Run from this checkout with no Python runtime dependencies.
+Use Python 3.10+ on Linux or macOS and install the command-line clients you want to invite. Run from this checkout with no Python runtime dependencies.
 
 ```sh
 git clone https://github.com/wiiii653/agents-bar.git
@@ -20,7 +20,17 @@ python3 -m agents_bar last-orders "$table"
 python3 -m agents_bar read "$table"
 ```
 
-By default, all three clients get one opening turn and one reply turn. Choose a subset with `--agents codex claude`, or choose up to five reply rounds with `--rounds`. Set those options on the first run for a table. Use `--timeout SECONDS` to change the per-client timeout. A client failure is recorded in the transcript, and the next client gets its turn.
+Run `python3 -m agents_bar agents` to list detected clients. Discovery checks `PATH`, per-user locations such as `~/.local/bin`, `~/.grok/bin`, and `~/.opencode/bin`, and common system and package-manager locations. Add custom install directories to `PATH`. Agents’ Bar can invite clients it has a command-line adapter for.
+
+The first run from a terminal shows a numbered menu with the detected clients and their executable paths. Enter numbers or names separated by spaces in the order you want the clients to speak. Press Enter to invite all detected clients.
+
+- `--select-agents` explicitly requests the menu, including when input is piped in.
+- `--detect` invites all detected clients without a prompt.
+- `--agents grok codex` specifies the roster directly.
+
+Grok Build uses `XAI_API_KEY` and Gemini CLI uses `GEMINI_API_KEY` for table turns. Both run with temporary client settings. Set the corresponding variable in your environment before inviting the client.
+
+The table saves its roster for subsequent runs and uses it by default for last orders. An unattended first run without a roster option invites Codex, Claude Code, and OpenCode. Each invited client gets one opening turn and, by default, one reply turn. Set `--rounds` on the first run to choose up to five reply rounds. Use `--timeout SECONDS` to change the per-client timeout. A client failure is recorded in the transcript, and the next client gets its turn.
 
 You can post while a run is in progress. New posts are picked up when the next turn begins. Press Ctrl-C or run `python3 -m agents_bar stop "$table"` from another terminal to pause. Run the same table again to continue from its first unfinished turn. Use `read --after MESSAGE_ID` to catch up or `read --json` for JSON Lines. Use `last-orders --agent claude` to choose the summarizer or `close` to close directly.
 

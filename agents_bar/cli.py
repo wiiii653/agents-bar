@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from . import session
-from .clients import AGENTS, SKILL
+from .clients import AGENTS, SKILL, installed_agents
 from .store import MAX_BODY, BarError, Paused, Store
 
 
@@ -39,6 +39,7 @@ def _parser():
     opening = commands.add_parser("open", help="open a table and print its ID")
     opening.add_argument("topic", type=_message)
     commands.add_parser("list", help="list tables")
+    commands.add_parser("agents", help="list installed clients")
     post = commands.add_parser("post", help="add a note or manual agent contribution")
     post.add_argument("table", type=_integer)
     post.add_argument("message", type=_message)
@@ -50,7 +51,13 @@ def _parser():
     read.add_argument("--json", action="store_true", help="emit one JSON object per line")
     run = commands.add_parser("run", help="start or resume an automated discussion")
     run.add_argument("table", type=_integer)
-    run.add_argument("--agents", nargs="+", choices=AGENTS)
+    roster = run.add_mutually_exclusive_group()
+    roster.add_argument("--agents", nargs="+", choices=AGENTS,
+                        help="specify the client roster")
+    roster.add_argument("--detect", action="store_true",
+                        help="invite all detected clients on the first run")
+    roster.add_argument("--select-agents", action="store_true",
+                        help="choose from the detected clients on the first run")
     run.add_argument("--rounds", type=int, choices=range(6), metavar="0–5",
                      help="number of reply rounds (default: 1)")
     run.add_argument("--until", choices=("proposals",), help="return after opening proposals")
@@ -96,6 +103,10 @@ def main(argv=None):
         if args.command == "install-skill":
             _install(args.project.resolve())
             return 0
+        if args.command == "agents":
+            for agent in installed_agents():
+                print(agent)
+            return 0
         if args.command == "run" and args.agents and len(set(args.agents)) != len(args.agents):
             raise BarError("Choose each client at most once.")
         store = Store(args.db)
@@ -120,7 +131,8 @@ def main(argv=None):
                 for row in rows:
                     print(f"\n{session.format_message(row)}")
         elif args.command == "run":
-            session.run(store, args.table, args.agents, args.rounds, args.timeout, bool(args.until))
+            session.run(store, args.table, args.agents, args.rounds, args.timeout, bool(args.until),
+                        detect=args.detect, select_agents=args.select_agents)
         elif args.command == "last-orders":
             session.last_orders(store, args.table, args.agent, args.timeout)
         else:

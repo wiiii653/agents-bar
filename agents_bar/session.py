@@ -1,8 +1,9 @@
 import fcntl
 import json
+import sys
 from contextlib import contextmanager
 
-from .clients import AGENTS, SKILL, ClientError, ask
+from .clients import AGENTS, DEFAULT_AGENTS, SKILL, ClientError, ask, installed_agents
 from .store import BarError, Paused
 
 
@@ -70,10 +71,38 @@ def _perform(store, table, turn, phase, agent, timeout, *, closing=False):
     return kind
 
 
-def run(store, table_id, agents, rounds, timeout, proposals_only):
+def _choose_agents(available):
+    by_number = {str(number): name for number, name in enumerate(available, 1)}
+    print("Detected clients", file=sys.stderr)
+    for number, name in by_number.items():
+        print(terminal_text(f"  {number}. {name} ({available[name]})"), file=sys.stderr)
+    while True:
+        print("Enter client numbers or names in turn order, or press Enter to use all: ",
+              end="", file=sys.stderr, flush=True)
+        try:
+            selected = [by_number.get(choice, choice) for choice in input().split()]
+        except EOFError:
+            raise BarError("No selection received. Use --detect or specify --agents.") from None
+        if not selected:
+            return list(available)
+        if len(set(selected)) == len(selected) and all(name in available for name in selected):
+            return selected
+        print("Choose each listed client at most once.", file=sys.stderr)
+
+
+def run(store, table_id, agents, rounds, timeout, proposals_only, *,
+        detect=False, select_agents=False):
     with coordinator_lock(store, table_id):
         table = store.table(table_id)
-        roster, reply_rounds = store.configure(table_id, agents, rounds, list(AGENTS))
+        if table["closed"]:
+            raise BarError(f"Table {table_id} is closed.")
+        if table["roster"] is None and agents is None and (detect or select_agents or sys.stdin.isatty()):
+            available = installed_agents()
+            if not available:
+                raise BarError(f"No supported clients found ({', '.join(AGENTS)}).")
+            agents = list(available) if detect else _choose_agents(available)
+            _check_running(store, table)
+        roster, reply_rounds = store.configure(table_id, agents, rounds, list(DEFAULT_AGENTS))
         completed = store.completed_turns(table_id)
         stages = ["proposal"] if proposals_only else ["proposal"] + ["reply"] * reply_rounds
         pending = False
@@ -98,7 +127,7 @@ def last_orders(store, table_id, agent, timeout):
         messages = store.read(table_id)
         if not any(row["kind"] in {"note", "proposal", "reply"} for row in messages):
             raise BarError("Add a contribution before calling last orders.")
-        roster = json.loads(table["roster"]) if table["roster"] else list(AGENTS)
+        roster = json.loads(table["roster"]) if table["roster"] else DEFAULT_AGENTS
         successful = {row["author"] for row in messages if row["kind"] in {"proposal", "reply"}}
         candidates = [agent] if agent else sorted(roster, key=lambda name: name not in successful)
         # Failed closing attempts stay visible and a subsequent call can retry them.
