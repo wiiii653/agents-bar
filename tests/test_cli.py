@@ -94,6 +94,11 @@ class TableTests(unittest.TestCase):
     def transcript(self, table):
         return [json.loads(line) for line in self.command("read", table, "--json").stdout.splitlines()]
 
+    def test_codex_turns_skip_user_config_and_rules(self):
+        command, _ = clients._launch("codex", "prompt", Path("/tmp"))
+        self.assertIn("--ignore-user-config", command)
+        self.assertIn("--ignore-rules", command)
+
     def test_detects_and_runs_clients_outside_path(self):
         grok_bin = self.work / "grok-install/bin"
         grok_bin.mkdir(parents=True)

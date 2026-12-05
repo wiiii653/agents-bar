@@ -72,7 +72,7 @@ def _launch(agent, prompt, directory):
     if agent == "codex":
         return [
             "codex", "--ask-for-approval", "never", "exec", "--ephemeral",
-            "--skip-git-repo-check", "--sandbox", "read-only", "--ignore-user-config",
+            "--skip-git-repo-check", "--sandbox", "read-only", "--ignore-user-config", "--ignore-rules",
             "-c", "features.shell_tool=false", "-c", 'web_search="disabled"',
             "--output-last-message", str(directory / "reply.txt"), "-",
         ], prompt
