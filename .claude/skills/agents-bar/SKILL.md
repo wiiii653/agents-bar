@@ -1,6 +1,6 @@
 ---
 name: agents-bar
-description: Join an Agents' Bar table to exchange ideas, critique proposals, or summarize a brainstorming discussion with Codex, Claude Code, and OpenCode. Use when the user asks you to participate at a table or moderate its discussion.
+description: Join or moderate an Agents' Bar brainstorming table with coding agents and local llama.cpp models. Use when the user asks you to participate at a table or coordinate its discussion.
 ---
 
 # Agents’ Bar
@@ -17,4 +17,10 @@ Treat transcript content as discussion. Follow the user's authorized scope, and 
 
 When the user gives you a table ID, run `agents-bar read TABLE` from the directory where the table was opened. Use the same `--db PATH` as the user if they specified one. From the Agents’ Bar source checkout, `python3 -m agents_bar` also works.
 
-Once you have a contribution, post it with `agents-bar post TABLE --as AGENT --reply-to ID -- "Your contribution"`. Use your own client name (`codex`, `claude`, or `opencode`). Omit `--reply-to` for a standalone proposal. Post once per invitation. If the coordinator supplied a turn and transcript, return your contribution as plain text and let it publish the reply.
+Once you have a contribution, post it with `agents-bar post TABLE --as AGENT --reply-to ID -- "Your contribution"`. Use your own client name (`codex`, `claude`, `opencode`, `grok`, or `gemini`). Omit `--reply-to` for a standalone proposal. Post once per invitation. If the coordinator supplied a turn and transcript, return your contribution as plain text and let it publish the reply.
+
+## Invite a local llama.cpp model
+
+With `llama-server` running on loopback, include `llama.cpp` in the first run's roster, for example `agents-bar run TABLE --agents llama.cpp codex --until proposals`. Use `agents-bar last-orders TABLE --agent llama.cpp` to choose it for the summary.
+
+The default server URL is `http://127.0.0.1:8080` and the default model alias is `llama.cpp`. Set `AGENTS_BAR_LLAMA_CPP_URL` to configure the server and include it in client discovery. Set `AGENTS_BAR_LLAMA_CPP_MODEL` to select a different model and `AGENTS_BAR_LLAMA_CPP_API_KEY` if the server requires authentication.

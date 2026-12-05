@@ -39,7 +39,7 @@ def _parser():
     opening = commands.add_parser("open", help="open a table and print its ID")
     opening.add_argument("topic", type=_message)
     commands.add_parser("list", help="list tables")
-    commands.add_parser("agents", help="list installed clients")
+    commands.add_parser("agents", help="list installed clients and configured local servers")
     post = commands.add_parser("post", help="add a note or manual agent contribution")
     post.add_argument("table", type=_integer)
     post.add_argument("message", type=_message)

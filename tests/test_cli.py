@@ -4,8 +4,10 @@ import pty
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -75,7 +77,9 @@ class TableTests(unittest.TestCase):
         self.base = [sys.executable, "-m", "agents_bar", "--db", str(self.work / "bar.db")]
         self.env = {**os.environ, "PATH": os.path.relpath(self.work, ROOT),
                     "XAI_API_KEY": "test-key", "GEMINI_API_KEY": "test-key"}
-        for agent in clients.AGENTS:
+        for variable in ("URL", "MODEL", "API_KEY"):
+            self.env.pop(f"AGENTS_BAR_LLAMA_CPP_{variable}", None)
+        for agent in clients.COMMAND_AGENTS:
             client = self.work / agent
             client.write_text(FAKE_CLIENT.replace("/usr/bin/env python3", sys.executable, 1),
                               encoding="utf-8")
@@ -100,13 +104,13 @@ class TableTests(unittest.TestCase):
         (self.work / "gemini").rename(gemini_bin / "gemini")
         self.env["NPM_CONFIG_PREFIX"] = str(gemini_bin.parent)
 
-        self.assertEqual(list(clients.AGENTS), self.command("agents").stdout.splitlines())
+        self.assertEqual(list(clients.COMMAND_AGENTS), self.command("agents").stdout.splitlines())
         self.assertFalse((self.work / "bar.db").exists())
         table = self.command("open", "Use the available clients").stdout.strip()
         self.command("run", table, "--detect", "--rounds", "0")
 
         _, *messages = self.transcript(table)
-        self.assertEqual([(agent, "proposal") for agent in clients.AGENTS],
+        self.assertEqual([(agent, "proposal") for agent in clients.COMMAND_AGENTS],
                          [(row["author"], row["kind"]) for row in messages])
 
     def test_interactive_selection_is_saved_in_turn_order(self):
@@ -139,7 +143,7 @@ class TableTests(unittest.TestCase):
         self.assertIn("No selection received", cancelled.stderr)
         self.command("run", table, "--select-agents", "--rounds", "0", input_text="\n")
         _, *messages = self.transcript(table)
-        self.assertEqual(list(clients.AGENTS), [row["author"] for row in messages])
+        self.assertEqual(list(clients.COMMAND_AGENTS), [row["author"] for row in messages])
 
     def test_first_terminal_run_prompts_for_roster(self):
         table = self.command("open", "Choose from a terminal").stdout.strip()
@@ -223,3 +227,75 @@ class TableTests(unittest.TestCase):
         self.assertEqual("proposal", first["kind"])
         self.assertEqual(("claude", "error"), (failed["author"], failed["kind"]))
         self.assertEqual(("opencode", "proposal"), (last["author"], last["kind"]))
+
+    def llama_server(self, reply):
+        requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                requests.append((self.path, self.headers.get("Authorization"), body))
+                content = reply(body)
+                if content is None:
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({"choices": [{"message": {"content": content}}]}).encode())
+
+            def log_message(self, *_):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.env["AGENTS_BAR_LLAMA_CPP_URL"] = f"http://127.0.0.1:{server.server_port}/v1"
+        return requests
+
+    def test_llama_cpp_detects_and_takes_all_turns(self):
+        requests = self.llama_server(lambda _: "Keep the coordination local.")
+        self.env["AGENTS_BAR_LLAMA_CPP_MODEL"] = "test-model"
+        self.env["AGENTS_BAR_LLAMA_CPP_API_KEY"] = "test-key"
+        self.assertIn("llama.cpp", self.command("agents").stdout.splitlines())
+        table = self.command("open", "How do we coordinate?").stdout.strip()
+        self.command("run", table, "--select-agents", "--until", "proposals", input_text="llama.cpp\n")
+        note = "Keep the bar’s interrupted drafts recoverable."
+        self.command("post", table, note)
+        self.command("run", table)
+        self.command("last-orders", table, "--agent", "llama.cpp")
+
+        info, *messages = self.transcript(table)
+        self.assertTrue(info["closed"])
+        self.assertEqual([("llama.cpp", "proposal"), ("you", "note"),
+                          ("llama.cpp", "reply"), ("llama.cpp", "summary")],
+                         [(row["author"], row["kind"]) for row in messages])
+        self.assertEqual(3, len(requests))
+        for (path, auth, body), phase in zip(requests, ("proposal", "reply", "summary")):
+            self.assertEqual("/v1/chat/completions", path)
+            self.assertEqual("Bearer test-key", auth)
+            self.assertEqual("test-model", body["model"])
+            self.assertFalse(body["stream"])
+            self.assertNotIn("tools", body)
+            message, = body["messages"]
+            self.assertEqual("user", message["role"])
+            self.assertIn(f"Your turn is a {phase}", message["content"])
+        self.assertIn(note, requests[1][2]["messages"][0]["content"])
+
+    def test_llama_cpp_timeout_allows_the_next_client_to_run(self):
+        release = threading.Event()
+
+        def wait_for_release(_):
+            release.wait(5)
+
+        requests = self.llama_server(wait_for_release)
+        self.addCleanup(release.set)
+        table = self.command("open", "Continue after a timeout").stdout.strip()
+        self.command("run", table, "--agents", "llama.cpp", "codex", "--rounds", "0", "--timeout", "1")
+        _, failed, proposal = self.transcript(table)
+        self.assertEqual(("llama.cpp", "error", "Timed out after 1s."),
+                         (failed["author"], failed["kind"], failed["body"]))
+        self.assertEqual(("codex", "proposal"), (proposal["author"], proposal["kind"]))
+        (_, auth, body), = requests
+        self.assertIsNone(auth)
+        self.assertEqual("llama.cpp", body["model"])

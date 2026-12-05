@@ -3,15 +3,18 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
 
+from . import llama_cpp
 from .store import MAX_BODY, Paused
 
 
 DEFAULT_AGENTS = ("codex", "claude", "opencode")
-AGENTS = (*DEFAULT_AGENTS, "grok", "gemini")
+COMMAND_AGENTS = (*DEFAULT_AGENTS, "grok", "gemini")
+AGENTS = (*COMMAND_AGENTS, "llama.cpp")
 SKILL = Path(__file__).parent / "skills" / "agents-bar" / "SKILL.md"
 
 
@@ -48,7 +51,11 @@ def _find_executable(agent):
 
 
 def installed_agents():
-    return {agent: path for agent in AGENTS if (path := _find_executable(agent)) is not None}
+    available = {agent: path for agent in COMMAND_AGENTS
+                 if (path := _find_executable(agent)) is not None}
+    if url := os.environ.get(llama_cpp.URL_ENV):
+        available["llama.cpp"] = url
+    return available
 
 
 def _opencode_config():
@@ -60,6 +67,8 @@ def _opencode_config():
 
 
 def _launch(agent, prompt, directory):
+    if agent == "llama.cpp":
+        return [sys.executable, "-I", llama_cpp.__file__], prompt
     if agent == "codex":
         return [
             "codex", "--ask-for-approval", "never", "exec", "--ephemeral",
@@ -122,6 +131,8 @@ def _reply(agent, stdout, directory):
     try:
         if agent == "codex":
             result = (directory / "reply.txt").read_text(encoding="utf-8")
+        elif agent == "llama.cpp":
+            result = json.loads(stdout)["choices"][0]["message"]["content"]
         elif agent in {"claude", "grok", "gemini"}:
             event = json.loads(stdout)
             if event.get("is_error") or event.get("error") or event.get("type") == "error":
@@ -141,7 +152,7 @@ def _reply(agent, stdout, directory):
                 if event.get("type") == "text":
                     parts.append(event["part"]["text"])
             result = "\n".join(parts)
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
         raise ClientError("The client did not return a readable reply.") from error
     if not isinstance(result, str) or not result.strip():
         raise ClientError("The client returned an empty reply.")
@@ -152,7 +163,7 @@ def _reply(agent, stdout, directory):
 
 
 def ask(agent, prompt, timeout, stopped):
-    executable = _find_executable(agent)
+    executable = sys.executable if agent == "llama.cpp" else _find_executable(agent)
     if executable is None:
         raise ClientError(f"Could not start {agent}: executable not found.")
     with tempfile.TemporaryDirectory(prefix="agents-bar-") as temporary:
@@ -191,6 +202,8 @@ def ask(agent, prompt, timeout, stopped):
             raise
 
         if process.returncode:
+            if agent == "llama.cpp" and process.returncode == 1 and stderr:
+                raise ClientError(stderr.decode(errors="replace").strip())
             diagnostics = (stderr + stdout).lower()
             detail = ""
             if any(hint in diagnostics for hint in (b"not logged in", b"login required", b"unauthorized", b"authentication")):
